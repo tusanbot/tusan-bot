@@ -253,8 +253,8 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
         reply_markup: contentKeyboard(item),
       });
       await env.DB.prepare(
-        "UPDATE published_events SET expires_at = ?, last_error = NULL WHERE event_key = ?"
-      ).bind(item.expiresAt || null, item.key).run();
+        "UPDATE published_events SET expires_at = ?, message_text = ?, last_error = NULL WHERE event_key = ?"
+      ).bind(item.expiresAt || null, renderContent(item), item.key).run();
       try {
         await pinLatestRegistration(env, item.key, existing.telegram_message_id);
       } catch {
@@ -277,8 +277,8 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
   try {
     const messageId = await sendTelegram(env, item);
     await env.DB.prepare(
-      "UPDATE published_events SET state = 'sent', sent_at = datetime('now'), telegram_message_id = ?, expires_at = ?, last_error = NULL WHERE event_key = ?"
-    ).bind(messageId, item.expiresAt || null, item.key).run();
+      "UPDATE published_events SET state = 'sent', sent_at = datetime('now'), telegram_message_id = ?, expires_at = ?, message_text = ?, last_error = NULL WHERE event_key = ?"
+    ).bind(messageId, item.expiresAt || null, renderContent(item), item.key).run();
 
     let pinned = false;
     if (item.registration) {
@@ -300,32 +300,13 @@ async function handleWebhook(request: Request, env: Env): Promise<Response> {
 
 async function expireDueRegistrations(env: Env): Promise<number> {
   const due = await env.DB.prepare(
-    "SELECT event_key, telegram_message_id FROM published_events WHERE state = 'sent' AND last_error IS NULL AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now')"
-  ).all<{ event_key: string; telegram_message_id: number | null }>();
+    "SELECT event_key FROM published_events WHERE state = 'sent' AND last_error IS NULL AND expires_at IS NOT NULL AND datetime(expires_at) <= datetime('now')"
+  ).all<{ event_key: string }>();
 
   let expired = 0;
   for (const row of due.results || []) {
-    if (!row.telegram_message_id) continue;
     try {
-      await telegramCall(env, "editMessageText", {
-        chat_id: env.TELEGRAM_CHANNEL_ID,
-        message_id: row.telegram_message_id,
-        text: "⛔️ <b>این ثبت‌نام دیگر فعال نیست.</b>\n\nمهلت ثبت‌نام به پایان رسیده است.",
-        parse_mode: "HTML",
-        reply_markup: { inline_keyboard: [] },
-      });
-      await env.DB.prepare(
-        "UPDATE published_events SET last_error = 'expired', expires_at = NULL WHERE event_key = ? AND state = 'sent'"
-      ).bind(row.event_key).run();
-      try {
-        await telegramCall(env, "unpinChatMessage", {
-          chat_id: env.TELEGRAM_CHANNEL_ID,
-          message_id: row.telegram_message_id,
-        });
-      } catch {
-        // Ignore messages that are already unpinned or no longer present.
-      }
-      expired++;
+      if (await expireRegistration(env, row.event_key)) expired++;
     } catch {
       // Leave the row due so the next scheduled run retries it.
     }
