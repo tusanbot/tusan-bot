@@ -101,7 +101,7 @@ function contentFrom(event: SupabaseEvent, siteUrl: string): Content | null {
     return {
       key: `services_announcements:${id}`,
       title: text(row.title) || "ثبت‌نام فعال",
-      summary: [text(row.summary) || text(row.content), endAt ? `مهلت ثبت‌نام: ${endAt.slice(0, 10)}` : ""].filter(Boolean).join("\n"),
+      summary: [text(row.summary) || text(row.content), endAt ? `مهلت ثبت‌نام: ${formatPersianDate(endAt)}` : ""].filter(Boolean).join("\n"),
       url: `${siteUrl}/services`,
       kind: "اطلاعیه",
       registration: true,
@@ -178,18 +178,22 @@ async function pinLatestRegistration(env: Env, eventKey: string, messageId: numb
 
 async function expireRegistration(env: Env, eventKey: string): Promise<boolean> {
   const saved = await env.DB.prepare(
-    "SELECT telegram_message_id, last_error FROM published_events WHERE event_key = ? AND state = 'sent'"
-  ).bind(eventKey).first<{ telegram_message_id: number | null; last_error: string | null }>();
+    "SELECT telegram_message_id, message_text, last_error FROM published_events WHERE event_key = ? AND state = 'sent'"
+  ).bind(eventKey).first<{ telegram_message_id: number | null; message_text: string | null; last_error: string | null }>();
 
   if (!saved?.telegram_message_id) return false;
   if (saved.last_error === "expired") return true;
+  // Preserve the original notice; never replace it with a status-only message.
+  if (!saved.message_text) return false;
 
+  const expiredText = saved.message_text + "\n\n━━━━━━━━━━━━━━━━━━\n⛔️ <b>این ثبت‌نام دیگر فعال نیست.</b>\n\nمهلت ثبت‌نام به پایان رسیده است.";
   await telegramCall(env, "editMessageText", {
     chat_id: env.TELEGRAM_CHANNEL_ID,
     message_id: saved.telegram_message_id,
-    text: "⛔️ <b>این ثبت‌نام دیگر فعال نیست.</b>\n\nمهلت ثبت‌نام به پایان رسیده یا اطلاعیه از سایت حذف شده است.",
+    text: expiredText,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: [] },
+    disable_web_page_preview: false,
   });
 
   await env.DB.prepare(
