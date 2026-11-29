@@ -44,6 +44,19 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function persianDigits(value: string): string {
+  return value.replace(/\d/g, (digit) => "۰۱۲۳۴۵۶۷۸۹"[Number(digit)]);
+}
+
+function formatPersianDate(value: string): string {
+  const dateOnly = value.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const date = dateOnly ? new Date(Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]), 12)) : new Date(value);
+  if (Number.isNaN(date.getTime())) return persianDigits(value.slice(0, 10).replace(/-/g, "/"));
+  const parts = new Intl.DateTimeFormat("en-US-u-ca-persian", { calendar: "persian", numberingSystem: "latn", year: "numeric", month: "2-digit", day: "2-digit", timeZone: "UTC" }).formatToParts(date);
+  const part = (type: string) => parts.find((item) => item.type === type)?.value || "";
+  return persianDigits(part("year") + "/" + part("month") + "/" + part("day"));
+}
+
 function contentFrom(event: SupabaseEvent, siteUrl: string): Content | null {
   if (!["INSERT", "UPDATE"].includes(event.type || "") || event.schema !== "public" || !event.record) return null;
   const row = event.record;
